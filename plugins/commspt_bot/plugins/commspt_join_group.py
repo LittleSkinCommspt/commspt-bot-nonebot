@@ -188,7 +188,10 @@ async def _approve_request(
 
 
 async def _render_card(bot: Bot, ltsk_user: LittleSkinUser, qq: int) -> bytes | None:
-    """best-effort 渲染用户卡片；失败返回 None（不影响审批）。"""
+    """best-effort 渲染账号档案卡（新成员入群通知用）；失败返回 None（不影响审批）。
+
+    入群审批（填了 UID 但 QQ 邮箱校验未通过）用的是 _render_join_card，不是这张档案卡。
+    """
     try:
         render = RenderUserInfo(
             **ltsk_user.model_dump(),
@@ -384,6 +387,7 @@ async def member_join_request(bot: Bot, event: GroupRequestEvent):
     req = event
     applicant = req.user_id
     invited_id = _invited_id_of(req)
+    question = _extract_question(req.comment)  # 只作展示：所有人工通知都带上入群问题
 
     if applicant == 0:
         # 原始 user_id 为 0 时按策略一律转人工审核：不进入云控自动同意、
@@ -403,6 +407,7 @@ async def member_join_request(bot: Bot, event: GroupRequestEvent):
             req.flag,
             ["👀 申请人 user_id 为 0，需手动处理"],
             invited_id=invited_id,
+            question=question,
         )
         return
 
@@ -410,7 +415,6 @@ async def member_join_request(bot: Bot, event: GroupRequestEvent):
     logger.info(f"Member Join Request Event {req.sub_type} flag={req.flag} was received. {applicant} > {answer}")
 
     if not answer.isdecimal():  # UID 应为十进制纯数字
-        question = _extract_question(req.comment)
         logger.warning(
             f"(main) Member Join Request Event {req.sub_type} was ignored. (ANSWER NOT DECIMAL) {applicant} > {answer}",
         )
@@ -475,6 +479,7 @@ async def member_join_request(bot: Bot, event: GroupRequestEvent):
             req.flag,
             ["⚠️ 自动同意调用失败，需手动处理"],
             invited_id=invited_id,
+            question=question,
         )
         return
 
@@ -493,6 +498,7 @@ async def member_join_request(bot: Bot, event: GroupRequestEvent):
             req.flag,
             _build_failure_hints(cloudconfig_failed, _service_failure_text()),
             invited_id=invited_id,
+            question=question,
         )
         return
 
@@ -513,6 +519,7 @@ async def member_join_request(bot: Bot, event: GroupRequestEvent):
                 req.flag,
                 ["⚠️ 自动同意调用失败，需手动处理"],
                 invited_id=invited_id,
+                question=question,
             )
             return
         if result.mapping_written is False:
@@ -544,6 +551,7 @@ async def member_join_request(bot: Bot, event: GroupRequestEvent):
             req.flag,
             _build_failure_hints(cloudconfig_failed, _service_failure_text()),
             invited_id=invited_id,
+            question=question,
         )
         return
 
@@ -561,16 +569,18 @@ async def member_join_request(bot: Bot, event: GroupRequestEvent):
             req.flag,
             _build_failure_hints(cloudconfig_failed, "👀 这个 UID 根本不存在，需手动处理"),
             invited_id=invited_id,
+            question=question,
         )
         return
 
     # ---- 需人工处理：映射不再在申请阶段落库 ----
     # 台账写入统一放在审批执行核心里（先写库再放人），申请阶段写库既解决不了
     # 欢迎通知的竞态，还会给一个尚未批准的申请留下错误映射。
+    # 文字提示单独说清转人工原因：卡片渲染失败时，管理员只能看到文字
     hints: list[str] = []
     if email_uid:
-        hints.append(f"ⓘ 可能才为正确对应的 UID: {email_uid.uid}")
-    hints.append("👀 请手动处理")
+        hints.append(f"ⓘ 申请人的 QQ 邮箱对应 UID: {email_uid.uid}")
+    hints.append("👀 QQ 邮箱校验未通过，需手动处理")
 
     image = await _render_join_card(
         bot,
@@ -579,16 +589,18 @@ async def member_join_request(bot: Bot, event: GroupRequestEvent):
         answer=answer,
         sub_type=req.sub_type,
         invited_id=invited_id,
-        question=_extract_question(req.comment),
+        question=question,
         qmail_uid=email_uid.uid if email_uid else None,
     )
     if image is None:
         hints.append(_render_failure_text())
-    else:
-        # 该账号被封禁时，在审批通知里附上飞书封禁记录
-        # （通知只发往内部管理群，无需再判断群号）
-        if block := await banned_records_block(ltsk_user.uid, permission=ltsk_user.permission):
-            hints.append(block)
+        # 封禁状态原本只在卡片上：卡片没出来时由文字补上
+        if ltsk_user.permission == -1:
+            hints.append("❌ 账号被封禁")
+    # 该账号被封禁时，在审批通知里附上飞书封禁记录（通知只发往内部管理群，无需再判断群号）。
+    # 与出图互相独立：过去只在出图成功时才附，卡片一失败封禁记录也跟着丢。
+    if block := await banned_records_block(ltsk_user.uid, permission=ltsk_user.permission):
+        hints.append(block)
 
     logger.warning(
         f"(main) Member Join Request Event {req.sub_type} was ignored. (GENERAL) {applicant} > {answer}",
@@ -604,6 +616,7 @@ async def member_join_request(bot: Bot, event: GroupRequestEvent):
         _build_failure_hints(cloudconfig_failed, *hints),
         image,
         invited_id=invited_id,
+        question=question,
     )
 
 
@@ -629,6 +642,7 @@ async def cafe_join_request_handler(bot: Bot, event: GroupRequestEvent):
     req = event
     applicant = req.user_id
     invited_id = _invited_id_of(req)
+    question = _extract_question(req.comment)  # 只作展示：所有人工通知都带上入群问题
 
     if applicant == 0:
         # 原始 user_id 为 0 时按策略一律转人工审核：不查 UID、不查/写映射、不自动同意。
@@ -647,6 +661,7 @@ async def cafe_join_request_handler(bot: Bot, event: GroupRequestEvent):
             req.flag,
             ["👀 申请人 user_id 为 0，需手动处理"],
             invited_id=invited_id,
+            question=question,
         )
         return
 
@@ -654,7 +669,6 @@ async def cafe_join_request_handler(bot: Bot, event: GroupRequestEvent):
     logger.info(f"(cafe) Member Join Request Event {req.sub_type} flag={req.flag} was received. {applicant} > {answer}")
 
     if not answer.isdecimal():  # UID 应为十进制纯数字
-        question = _extract_question(req.comment)
         logger.warning(
             f"(cafe) Member Join Request Event {req.sub_type} was ignored. (ANSWER NOT DECIMAL) {applicant} > {answer}",
         )
@@ -696,6 +710,7 @@ async def cafe_join_request_handler(bot: Bot, event: GroupRequestEvent):
             req.flag,
             [_service_failure_text()],
             invited_id=invited_id,
+            question=question,
         )
         return
 
@@ -714,6 +729,7 @@ async def cafe_join_request_handler(bot: Bot, event: GroupRequestEvent):
             req.flag,
             ["👀 这个 UID 根本不存在，需手动处理"],
             invited_id=invited_id,
+            question=question,
         )
         return
 
@@ -729,6 +745,7 @@ async def cafe_join_request_handler(bot: Bot, event: GroupRequestEvent):
             req.flag,
             ["⚠️ 已被封禁用户，需手动处理"],
             invited_id=invited_id,
+            question=question,
         )
         return
 
@@ -757,6 +774,7 @@ async def cafe_join_request_handler(bot: Bot, event: GroupRequestEvent):
                 req.flag,
                 ["⚠️ 账号被封禁，自动拒绝调用失败，需手动处理"],
                 invited_id=invited_id,
+                question=question,
             )
         return
 
@@ -776,6 +794,7 @@ async def cafe_join_request_handler(bot: Bot, event: GroupRequestEvent):
             req.flag,
             ["⚠️ 自动同意调用失败，需手动处理"],
             invited_id=invited_id,
+            question=question,
         )
         return
 

@@ -14,7 +14,7 @@ IP 属地属于「可降级展示项」：端点未配置、请求超时、重�
 """
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, ClassVar
 
 import arrow
 from nonebot import logger
@@ -54,6 +54,9 @@ def _join_geo(*parts: str | None, sep: str = "") -> str:
 class RenderUserInfo(BaseModel):
     """用于渲染用户信息卡片的数据上下文模型。"""
 
+    # 子类（如入群转人工卡 RenderJoinUserInfo）换模板、复用同一套取数与出图流程
+    template_name: ClassVar[str] = "user-info.html.jinja"
+
     generated_at: HumanReadableTime
     uid: int
     permission: int
@@ -92,7 +95,7 @@ class RenderUserInfo(BaseModel):
         # 最小视口高度配合完整页面截图，避免长昵称/封禁原因被裁切或留下固定高度空白。
         if S_.user_card_auto_theme:
             params["is_dark_mode"] = _is_dark_at(now if now is not None else arrow.utcnow().datetime)
-        return await screenshot("user-info.html.jinja", **params, height=1, full_page=True, transparent=True)
+        return await screenshot(self.template_name, **params, height=1, full_page=True, transparent=True)
 
     async def _resolve_network(self) -> str:
         """解析注册 IP 属地。

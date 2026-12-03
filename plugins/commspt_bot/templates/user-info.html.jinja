@@ -8,14 +8,14 @@
     {% if assets_origin %}
     <link rel="preconnect" href="{{ assets_origin }}" />
     {% endif %}
-    {# 与「答案不是纯数字」提示卡共用同一套样式，版式说明见 card-base.css.jinja #}
+    {# 与其它卡共用同一套样式，版式说明见 card-base.css.jinja #}
     <style>{% include "card-base.css.jinja" %}</style>
 </head>
 <body{% if transparent %} class="no-chrome"{% endif %}>
+    {#- 账号档案（&user 查询、新成员入群通知）：标题是昵称，状态是账号状态。
+        入群转人工审批用的是 join-user-info.html.jinja（标题是入群答案）。 -#}
+    {% import "_account-rows.html.jinja" as acct with context %}
     {% set banned = permission == -1 %}
-    {% macro when(ago, at) -%}
-    {{ ago }}<span class="sub">{{ at }}</span>
-    {%- endmacro %}
     <article class="card {{ 'is-bad' if banned else 'is-ok' }}" aria-label="LittleSkin 用户档案">
         <header class="band">
             <p class="meta">
@@ -26,14 +26,8 @@
             <h1 class="title">{{ nickname }}</h1>
         </header>
         <dl class="rows">
-            {% if banned %}
-            <div class="row is-bad"><dt>封禁原因</dt><dd class="pre">{{ (ban_reason or '') | trim or '未提供封禁原因' }}</dd></div>
-            {% endif %}
-            <div class="row">
-                <dt>邮箱</dt>
-                <dd>{{ email }}<span class="tag {{ 'ok' if verified else 'wait' }}">{{ '已验证' if verified else '未验证' }}</span>
-                    {%- if email | lower != email %}<span class="note warn">邮箱含有大写字母</span>{% endif %}</dd>
-            </div>
+            {{ acct.ban_row() }}
+            {{ acct.email_row() }}
             {% if qq %}
             <div class="row">
                 <dt>绑定 QQ</dt>
@@ -41,16 +35,7 @@
                     {%- if qq ~ '@qq.com' == email %}<span class="tag ok">与邮箱一致</span>{% endif %}</dd>
             </div>
             {% endif %}
-            <div class="row"><dt>注册属地</dt><dd{% if not network %} class="quiet"{% endif %}>{{ network or '未获取' }}</dd></div>
-            <div class="row"><dt>注册</dt><dd>{{ when(register_ago, register_at) }}</dd></div>
-            <div class="row">
-                <dt>最后签到</dt>
-                {% if register_at > last_sign_at %}
-                <dd class="quiet">从未签到过</dd>
-                {% else %}
-                <dd>{{ when(last_sign_ago, last_sign_at) }}</dd>
-                {% endif %}
-            </div>
+            {{ acct.history_rows() }}
         </dl>
         <p class="foot">生成于 {{ generated_at }}</p>
     </article>

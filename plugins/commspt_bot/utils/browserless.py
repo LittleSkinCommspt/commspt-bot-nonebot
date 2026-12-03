@@ -27,7 +27,7 @@ _BROWSERLESS_SERVICE = "Browserless 截图服务"
 
 # 模板资源基址：REMOTE 走内网 CDN；LOCAL 走本地 assets/browserless（file:// 便于 set_content 解析，
 # 因 set_content 无 baseURL，相对路径无法解析）。LOCAL 只需字体一个文件，由人工放入该目录（已 gitignore）。
-# 图标已内嵌为模板里的 inline SVG，渲染期不再有任何图标 JS/CSS 外链。
+# 卡片模板不使用图标、样式全部内联，渲染期唯一的外链资源就是字体。
 _REMOTE_ASSETS_ORIGIN = "https://assets-z1-113a.serinanya.fwnet"
 _REMOTE_FONT_URL = f"{_REMOTE_ASSETS_ORIGIN}/MiSans-Bold.ttf"
 # LOCAL 资源目录内必须存在的文件（与用户放入的文件名保持约定）
@@ -84,7 +84,7 @@ _playwright = None
 _browser = None
 _FONT_TIMEOUT_SECONDS = 10
 # 截图前的就绪判定：字体加载完成 → 再等一帧布局绘制（避免中文/数字用临时回退字体渲染）。
-# 模板图标已是内嵌 SVG，渲染期没有需要等待的外部图标脚本，故只剩这两步。
+# 模板没有图标或外部脚本，渲染期只需等字体，故只剩这两步。
 # 合成单次 evaluate，LOCAL 与 REMOTE 两条后端共用同一套判定。
 _READY = (
     "async () => { await document.fonts.ready; "
@@ -144,24 +144,23 @@ async def _screenshot_local(
         #   LOCAL 模式下模板的 css/js/字体都指向本地 file:// 资源（assets/browserless）。
         #   ``page.set_content()`` 生成的文档源是「about:blank 不透明源」，Chromium 出于
         #   本地文件安全模型，禁止该源加载任何 file:// 子资源——实测表现为：
-        #     · <script src="file://…/all.min.js"> 不执行 → FontAwesome 图标不转换（无图标）
-        #     · @import 'file://…/fontawesome.min.css' 不生效 → 无图标样式
         #     · @font-face src=file://… 加载失败（document.fonts 状态为 error）→ 字体回退
+        #     · 外链的 file:// JS/CSS 同样不会加载（早期模板曾外链 FontAwesome 图标脚本与样式）
         #   该限制由页面源（origin）决定，与 CSP / --disable-web-security / --allow-file-access-from-files
         #   等启动参数无关，无法通过 flag 绕过（已实测均无效）。
         #
         # 因此改为：先 goto 一个静态空白 file:// 锚点页建立「file:// 源」，再 document.write
         # 注入模板 HTML。此时页面源就是 file://，同源 file:// 子资源可正常加载，
-        # 图标与字体均生效，且资源保持外链（无需把 JS/字体内联进 HTML）。
+        # 字体正常生效，且资源保持外链（无需把字体内联进 HTML）。
         anchor = await _ensure_local_anchor()
         await page.goto(anchor, wait_until="load")
         await page.evaluate(
             "html => { document.open(); document.write(html); document.close(); }",
             html,
         )
-        # document.write 后等待子资源（FA 的 JS/CSS、字体）发起并空闲，语义对齐原 set_content 的 networkidle
+        # document.write 后等待子资源（字体）发起并空闲，语义对齐原 set_content 的 networkidle
         await page.wait_for_load_state("networkidle")
-        # 字体/图标就绪后再截图（见 _READY）
+        # 字体就绪后再截图（见 _READY）
         await asyncio.wait_for(page.evaluate(_READY), timeout=_FONT_TIMEOUT_SECONDS + 5)
         return await page.screenshot(type="png", full_page=full_page, omit_background=transparent)
     finally:

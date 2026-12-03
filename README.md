@@ -30,7 +30,7 @@ plugins/commspt_bot/              # 父插件（共享层）
 │   ├── version_api.py            # 版本查询（CSL / Authlib / Liberica Java）
 │   ├── bingling_ipip.py          # IP 归属地
 │   ├── feishu_bitable.py         # 飞书多维表格客户端（&banlog 写入）
-│   ├── render_user_info.py       # 用户信息卡数据模型 + 出图
+│   ├── render_user_info.py       # 用户信息卡（账号档案）数据模型 + 出图
 │   └── render_join_hint.py       # 答案非纯数字时的「转人工」提示卡 + 出图
 ├── utils/
 │   ├── adv_filter.py             # 群白名单 / 管理员 规则与权限
@@ -45,7 +45,7 @@ plugins/commspt_bot/              # 父插件（共享层）
 │   ├── ban_lookup.py             # 按 UID 查询封禁记录（&user / 入群通知复用）
 │   ├── ban_record.py             # &banlog 参数解析与表格列名映射（纯函数）
 │   └── random_sleep.py           # 随机延时（拟人化）
-├── templates/                    # 用户信息卡 / 转人工提示卡模板（共用 card-base.css.jinja）
+├── templates/                    # 用户信息卡 / 两种转人工卡模板（共用 card-base.css.jinja 与 _account-rows.html.jinja）
 └── plugins/                      # 14 个子插件（每个功能一个）
     ├── commspt_simple_response.py    # 单一 on_message 分发器，服务 commspt_simple_response.json 中的全部静态问答命令；管理员 &sreload 可在运行时热重载
     ├── commspt_profile.py            # &ygg / &pro 玩家查询
@@ -141,7 +141,7 @@ UID / 积分 / 邮箱 / QQ / 时间戳等编号类字段同样走 MiSans Bold，
 
 ### 用户信息卡主题
 
-`USER_CARD_AUTO_THEME` 默认开启：按 `Asia/Shanghai` 时区，07:00（含）至 19:00（不含）使用浅色，其余时间使用深色，与服务器本地时区无关。设为 `false` 后，用户信息卡完全恢复被查询账户的 `is_dark_mode` 偏好，转人工提示卡固定使用浅色。该开关只影响这两张卡，不修改账户数据。
+`USER_CARD_AUTO_THEME` 默认开启：按 `Asia/Shanghai` 时区，07:00（含）至 19:00（不含）使用浅色，其余时间使用深色，与服务器本地时区无关。设为 `false` 后，用户信息卡与「填了 UID」的转人工卡完全恢复该账户的 `is_dark_mode` 偏好，「答案不是纯数字」的转人工卡固定使用浅色。该开关只影响这几张卡，不修改账户数据。
 
 <a id="request-logging"></a>
 
@@ -337,6 +337,8 @@ HTTP 重试由 `httpx-retries` 在传输层统一实现（`plugins/commspt_bot/u
 ### 入群审批
 
 当入群申请无法自动处理（答案为非纯数字、UID 不存在、Admin API 查询失败等）时，机器人会把申请详情发到管理群（主群 → `commspt_group`，茶馆群 → `littleskin_cafe`），并为该通知消息贴上 👍 / 👎 引导表情，供管理员审批。
+
+填了 UID、UID 也存在，但 QQ 邮箱校验没通过（申请人的 QQ 邮箱不是这个 UID 的邮箱）时，主群通知附一张「入群申请」视角的转人工卡（`join-user-info.html.jinja`），而不是 `&user` 那张账号档案：顶部是「转人工 / QQ 邮箱校验未通过」与来源（账号被封禁时再加一个「账号已封禁」），标题是申请人填的入群答案；下面依次是入群问题、申请人 QQ 与昵称、用申请人 QQ 邮箱查到的结果（对应的 UID，或「没有对应的主站账号」）、主站账号（昵称 + 正常/已封禁 + UID + 积分）、封禁原因、邮箱、注册属地、注册与最后签到时间。申请人 QQ 不会被当成「绑定 QQ」展示——申请人并没有被确认绑定这个 UID。文字部分（通知块 + 提示行）不变。
 
 答案不是纯数字（含留言为空）时转人工：Bot 只在条件满足时有自动同意权，不满足就交给管理员判断（例如对方可能无法注册），不替管理员处理。
 

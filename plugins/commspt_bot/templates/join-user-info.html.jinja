@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="{{ 'dark' if is_dark_mode else 'light' }}">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>入群申请转人工：QQ 邮箱校验未通过</title>
+    {# 资源基址由渲染后端注入，见 browserless.py 的 _resolve_assets() #}
+    {% if assets_origin %}
+    <link rel="preconnect" href="{{ assets_origin }}" />
+    {% endif %}
+    {# 与其它卡共用同一套样式，版式说明见 card-base.css.jinja #}
+    <style>{% include "card-base.css.jinja" %}</style>
+</head>
+<body{% if transparent %} class="no-chrome"{% endif %}>
+    {#- 入群申请填了 UID、UID 也存在，但 QQ 邮箱校验没通过（申请人的 QQ 邮箱不是这个 UID
+        的邮箱）而转人工时用的卡。这是「入群申请」视角，不是账号档案：
+        · 状态是「转人工」，不是账号的「正常」——账号状态只在下面的账号行里标注；
+        · 标题是申请人填的入群答案，与「答案不是纯数字」卡一致；
+        · 不出现「绑定 QQ」：申请人并没有被确认绑定这个 UID，改为列出申请人自己的
+          QQ 与用其 QQ 邮箱查到的结果。 -#}
+    {% import "_account-rows.html.jinja" as acct with context %}
+    {% set banned = permission == -1 %}
+    <article class="card is-wait" aria-label="入群申请转人工">
+        <header class="band">
+            <p class="meta">
+                <span class="chip wait">转人工</span>
+                <span>QQ 邮箱校验未通过</span>
+                {% if banned %}<span class="chip bad">账号已封禁</span>{% endif %}
+                <span class="end"><b>{{ '主群' if kind == 'Main' else '茶馆' }}</b><span>{{ '邀请入群' if sub_type == 'invite' else '主动申请' }}</span></span>
+            </p>
+            <h1 class="title">{{ answer | trim }}</h1>
+        </header>
+        <dl class="rows">
+            {% if question | trim %}
+            <div class="row"><dt>入群问题</dt><dd>{{ question | trim }}</dd></div>
+            {% endif %}
+            <div class="row">
+                <dt>申请人</dt>
+                <dd>{{ applicant }}<span class="sub">{{ applicant_nickname or '昵称未获取' }}</span>
+                    {%- if invited_id is not none %}<span class="note">也可能是 {{ invited_id }}</span>{% endif %}</dd>
+            </div>
+            <div class="row">
+                <dt>QQ 邮箱</dt>
+                <dd>{{ applicant }}@qq.com
+                    {%- if qmail_uid is not none %}<span class="tag wait">对应 UID {{ qmail_uid }}</span>
+                    {%- else %}<span class="sub">没有对应的主站账号</span>{% endif %}</dd>
+            </div>
+            <div class="row">
+                <dt>主站账号</dt>
+                <dd>{{ nickname }}<span class="tag {{ 'bad' if banned else 'ok' }}">{{ '已封禁' if banned else '正常' }}</span><span class="sub">UID {{ uid }}</span><span class="sub">积分 {{ '{:,}'.format(score) }}</span></dd>
+            </div>
+            {{ acct.ban_row() }}
+            {{ acct.email_row() }}
+            {{ acct.history_rows() }}
+        </dl>
+        <p class="foot">生成于 {{ generated_at }}</p>
+    </article>
+</body>
+</html>

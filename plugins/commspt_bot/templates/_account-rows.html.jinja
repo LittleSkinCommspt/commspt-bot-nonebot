@@ -1,0 +1,35 @@
+{#- 主站账号的公共行：用户信息卡（user-info）与入群转人工卡（join-user-info）共用。
+    需以 ``{% import "_account-rows.html.jinja" as acct with context %}`` 导入，
+    宏直接读取模板上下文里的账号字段（permission / ban_reason / email / verified /
+    network / register_* / last_sign_*）。 -#}
+
+{% macro when(ago, at) -%}
+{{ ago }}<span class="sub">{{ at }}</span>
+{%- endmacro %}
+
+{% macro ban_row() -%}
+{% if permission == -1 %}
+<div class="row is-bad"><dt>封禁原因</dt><dd class="pre">{{ (ban_reason or '') | trim or '未提供封禁原因' }}</dd></div>
+{% endif %}
+{%- endmacro %}
+
+{% macro email_row() -%}
+<div class="row">
+    <dt>邮箱</dt>
+    <dd>{{ email }}<span class="tag {{ 'ok' if verified else 'wait' }}">{{ '已验证' if verified else '未验证' }}</span>
+        {%- if email | lower != email %}<span class="note warn">邮箱含有大写字母</span>{% endif %}</dd>
+</div>
+{%- endmacro %}
+
+{% macro history_rows() -%}
+<div class="row"><dt>注册属地</dt><dd{% if not network %} class="quiet"{% endif %}>{{ network or '未获取' }}</dd></div>
+<div class="row"><dt>注册</dt><dd>{{ when(register_ago, register_at) }}</dd></div>
+<div class="row">
+    <dt>最后签到</dt>
+    {% if register_at > last_sign_at %}
+    <dd class="quiet">从未签到过</dd>
+    {% else %}
+    <dd>{{ when(last_sign_ago, last_sign_at) }}</dd>
+    {% endif %}
+</div>
+{%- endmacro %}

@@ -40,7 +40,7 @@ from nonebot_plugin_alconna.uniseg import UniMessage
 from plugins.commspt_bot.config import S_
 from plugins.commspt_bot.models.cloudconfig import CloudConfig
 from plugins.commspt_bot.models.littleskin_api import LittleSkinUser
-from plugins.commspt_bot.models.render_join_hint import RenderJoinAnswerHint
+from plugins.commspt_bot.models.render_join_hint import RenderJoinAnswerHint, RenderJoinUserInfo
 from plugins.commspt_bot.models.render_user_info import RenderUserInfo
 from plugins.commspt_bot.utils.ban_lookup import banned_records_block
 from plugins.commspt_bot.utils.command_prefix import display_command
@@ -194,6 +194,40 @@ async def _render_card(bot: Bot, ltsk_user: LittleSkinUser, qq: int) -> bytes | 
             **ltsk_user.model_dump(),
             qq=qq,
             qq_nickname=await get_qq_nickname(bot, qq),
+        )
+        return await render.get_image()
+    except Exception as e:
+        logger.exception(e)
+        return None
+
+
+async def _render_join_card(
+    bot: Bot,
+    ltsk_user: LittleSkinUser,
+    *,
+    applicant: int,
+    answer: str,
+    sub_type: NoticeSubtype,
+    invited_id: int | None,
+    question: str,
+    qmail_uid: int | None,
+) -> bytes | None:
+    """best-effort 渲染主群「填了 UID 但 QQ 邮箱校验未通过」的转人工卡；失败返回 None。
+
+    与 _render_card（账号档案）不同：这是入群申请视角，标题是入群答案、状态是转人工，
+    申请人 QQ 不会被当成「绑定 QQ」展示。
+    """
+    try:
+        render = RenderJoinUserInfo(
+            **ltsk_user.model_dump(),
+            kind="Main",
+            sub_type=sub_type,
+            applicant=applicant,
+            applicant_nickname=await get_qq_nickname(bot, applicant),
+            answer=answer,
+            question=question,
+            invited_id=invited_id,
+            qmail_uid=qmail_uid,
         )
         return await render.get_image()
     except Exception as e:
@@ -538,7 +572,16 @@ async def member_join_request(bot: Bot, event: GroupRequestEvent):
         hints.append(f"ⓘ 可能才为正确对应的 UID: {email_uid.uid}")
     hints.append("👀 请手动处理")
 
-    image = await _render_card(bot, ltsk_user, applicant)
+    image = await _render_join_card(
+        bot,
+        ltsk_user,
+        applicant=applicant,
+        answer=answer,
+        sub_type=req.sub_type,
+        invited_id=invited_id,
+        question=_extract_question(req.comment),
+        qmail_uid=email_uid.uid if email_uid else None,
+    )
     if image is None:
         hints.append(_render_failure_text())
     else:

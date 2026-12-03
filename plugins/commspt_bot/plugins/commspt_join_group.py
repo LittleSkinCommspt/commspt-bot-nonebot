@@ -42,7 +42,7 @@ from plugins.commspt_bot.models.cloudconfig import CloudConfig
 from plugins.commspt_bot.models.littleskin_api import LittleSkinUser
 from plugins.commspt_bot.models.render_join_hint import RenderJoinAnswerHint, RenderJoinUserInfo
 from plugins.commspt_bot.models.render_user_info import RenderUserInfo
-from plugins.commspt_bot.utils.ban_lookup import banned_records_block
+from plugins.commspt_bot.utils.ban_lookup import BANNED_PERMISSION, banned_records_block
 from plugins.commspt_bot.utils.command_prefix import display_command
 from plugins.commspt_bot.utils.join_action import (
     ALREADY_HANDLED,
@@ -582,6 +582,9 @@ async def member_join_request(bot: Bot, event: GroupRequestEvent):
         hints.append(f"ⓘ 申请人的 QQ 邮箱对应 UID: {email_uid.uid}")
     hints.append("👀 QQ 邮箱校验未通过，需手动处理")
 
+    # 封禁账号的飞书记录与出图并行查询，最多等到 ban_deadline（见 _BAN_RECORDS_BUDGET_SECONDS）
+    ban_task = _start_ban_lookup(ltsk_user)
+    ban_deadline = asyncio.get_running_loop().time() + _BAN_RECORDS_BUDGET_SECONDS
     image = await _render_join_card(
         bot,
         ltsk_user,
@@ -595,12 +598,16 @@ async def member_join_request(bot: Bot, event: GroupRequestEvent):
     if image is None:
         hints.append(_render_failure_text())
         # 封禁状态原本只在卡片上：卡片没出来时由文字补上
-        if ltsk_user.permission == -1:
+        if ltsk_user.permission == BANNED_PERMISSION:
             hints.append("❌ 账号被封禁")
     # 该账号被封禁时，在审批通知里附上飞书封禁记录（通知只发往内部管理群，无需再判断群号）。
     # 与出图互相独立：过去只在出图成功时才附，卡片一失败封禁记录也跟着丢。
-    if block := await banned_records_block(ltsk_user.uid, permission=ltsk_user.permission):
-        hints.append(block)
+    # 但不能拖住通知：超出时限先发通知，记录查到后补发。
+    ban_block, ban_pending = await _ban_block_by(ban_task, ban_deadline)
+    if ban_block:
+        hints.append(ban_block)
+    elif ban_pending:
+        hints.append("⏳ 飞书封禁记录查询较慢，查到后单独补发")
 
     logger.warning(
         f"(main) Member Join Request Event {req.sub_type} was ignored. (GENERAL) {applicant} > {answer}",
@@ -618,6 +625,64 @@ async def member_join_request(bot: Bot, event: GroupRequestEvent):
         invited_id=invited_id,
         question=question,
     )
+    if ban_pending and ban_task is not None:
+        _follow_up_ban_records(ban_task, S_.defined_qq.commspt_group, applicant)
+
+
+_BAN_RECORDS_BUDGET_SECONDS = 5.0
+"""飞书封禁记录最多拖住审批通知多久（从开始查询算起，查询与出图并行）。
+
+飞书要先查字段、再查记录，HTTP 单次超时 15 秒且有重试；审批通知、表情和审批凭证
+不能跟着它一起等。超出时限就先发通知（注明稍后补发），记录查到后再单独补发。
+"""
+
+_background_tasks: set[asyncio.Task] = set()
+"""后台补发任务的强引用：asyncio 只弱引用任务，不留引用可能被提前回收。"""
+
+
+def _start_ban_lookup(ltsk_user: LittleSkinUser) -> asyncio.Task[str] | None:
+    """账号被封禁时立刻在后台开始查飞书封禁记录（与出图并行）；未封禁返回 None。"""
+    if ltsk_user.permission != BANNED_PERMISSION:
+        return None
+    return asyncio.create_task(banned_records_block(ltsk_user.uid, permission=ltsk_user.permission))
+
+
+async def _ban_block_by(task: asyncio.Task[str] | None, deadline: float) -> tuple[str, bool]:
+    """在 ``deadline``（事件循环时间）之前取飞书封禁记录。
+
+    返回 ``(文本块, 是否仍在查询)``。超时不取消查询任务，交给 _follow_up_ban_records 补发；
+    查询本身已吞掉异常、失败返回空串，这里再兜一层，异常按「无记录」处理。
+    """
+    if task is None:
+        return "", False
+    remaining = max(0.0, deadline - asyncio.get_running_loop().time())
+    done, _ = await asyncio.wait({task}, timeout=remaining)
+    if not done:
+        return "", True
+    try:
+        return task.result() or "", False
+    except Exception as e:
+        logger.exception(e)
+        return "", False
+
+
+def _follow_up_ban_records(task: asyncio.Task[str], group_id: int, applicant: int) -> None:
+    """飞书封禁记录超时未返回：等它查完，有记录就补发一条消息到同一个管理群。"""
+
+    async def _deliver() -> None:
+        try:
+            block = await task
+        except Exception as e:
+            logger.exception(e)
+            return
+        if not block:
+            logger.info(f"迟到的飞书封禁记录为空，不补发：applicant={applicant}")
+            return
+        await _send_to_group(group_id, f"（补发）申请人 {applicant} 的入群申请\n{block}")
+
+    follow_up = asyncio.create_task(_deliver())
+    _background_tasks.add(follow_up)
+    follow_up.add_done_callback(_background_tasks.discard)
 
 
 def _build_failure_hints(cloudconfig_failed: bool, *hints: str) -> list[str]:
